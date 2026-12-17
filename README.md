@@ -97,7 +97,7 @@ For complete initialization examples, provider configuration, and transaction fl
 
 ## Documentation
 
-Complete documentation is available on GitBook.
+Complete documentation is available at docs.hinkal.io.
 
 - Getting Started
 - Go SDK Guide
