@@ -105,7 +105,7 @@ Complete documentation is available on GitBook.
 - Integration Guides
 - Examples
 
-> https://hinkal-team.gitbook.io/hinkal/hinkal-sdk/go-sdk
+> https://docs.hinkal.io/reference/hinkal-sdk/go-sdk
 
 ---
 
@@ -145,7 +145,7 @@ Zero-knowledge proofs are generated through Hinkal's secure proving infrastructu
 
 Additional examples and integration guides are available in the documentation:
 
-> https://hinkal-team.gitbook.io/hinkal/hinkal-sdk/go-sdk
+> https://docs.hinkal.io/reference/hinkal-sdk/go-sdk
 
 ---
 
