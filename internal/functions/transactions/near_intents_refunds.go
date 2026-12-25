@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +15,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mr-tron/base58"
@@ -136,18 +137,12 @@ func callFunction[T any](ctx context.Context, contractID string, method string, 
 }
 
 var (
-	sdkInstance     *intentsSDK
-	sdkInstanceOnce sync.Once
+	errNearNoDepositAddress            = errors.New("NEAR Intents quote returned no deposit address")
+	errOneClickUnexpectedRefundIntent  = errors.New("1Click returned an unexpected refund intent")
+	errOneClickRefundClaimNotCompleted = errors.New("1Click refund claim not completed")
 )
 
-func getSdk() *intentsSDK {
-	sdkInstanceOnce.Do(func() {
-		sdkInstance = newIntentsSDK(constants.NearIntentsReferral)
-	})
-	return sdkInstance
-}
-
-func buildIntentSigner(accountID string, keyPairString string) (*intentSignerNEP413, error) {
+func decodeNearSecretKey(keyPairString string) (ed25519.PrivateKey, error) {
 	encodedSecretKey, ok := strings.CutPrefix(keyPairString, "ed25519:")
 	if !ok {
 		return nil, errors.New("key pair string must start with ed25519:")
@@ -159,7 +154,85 @@ func buildIntentSigner(accountID string, keyPairString string) (*intentSignerNEP
 	if len(secretKey) != ed25519.PrivateKeySize {
 		return nil, errors.New("bad secret key size")
 	}
-	return &intentSignerNEP413{accountID: accountID, publicKey: "ed25519:" + base58.Encode(secretKey[32:]), secretKey: secretKey}, nil
+	return secretKey, nil
+}
+
+func borshU32(value uint32) []byte {
+	return binary.LittleEndian.AppendUint32(nil, value)
+}
+
+func borshString(value string) []byte {
+	return append(borshU32(uint32(len(value))), value...)
+}
+
+func hashNearNep413Payload(payload types.NearNep413Payload) ([]byte, error) {
+	nonce, err := base64.StdEncoding.DecodeString(payload.Nonce)
+	if err != nil {
+		return nil, err
+	}
+	data := borshU32(constants.NearNEP413Tag)
+	data = append(data, borshString(payload.Message)...)
+	data = append(data, nonce...)
+	data = append(data, borshString(payload.Recipient)...)
+	data = append(data, constants.BorshOptionNone)
+	hash := sha256.Sum256(data)
+	return hash[:], nil
+}
+
+func signNearNep413Payload(payload types.NearNep413Payload, secretKey ed25519.PrivateKey) (types.OneClickSignedData, error) {
+	hash, err := hashNearNep413Payload(payload)
+	if err != nil {
+		return types.OneClickSignedData{}, err
+	}
+	return types.OneClickSignedData{
+		Standard:  "nep413",
+		Payload:   payload,
+		PublicKey: "ed25519:" + base58.Encode(secretKey[32:]),
+		Signature: "ed25519:" + base58.Encode(ed25519.Sign(secretKey, hash)),
+	}, nil
+}
+
+func isExpectedRefundIntent(
+	payload types.NearNep413Payload,
+	accountID string,
+	depositAddress string,
+	assetID string,
+	amount *big.Int,
+) bool {
+	var message types.NearIntentsTransferMessage
+	if err := json.Unmarshal([]byte(payload.Message), &message); err != nil {
+		return false
+	}
+	nonce, err := base64.StdEncoding.DecodeString(payload.Nonce)
+	if err != nil || len(message.Intents) != 1 {
+		return false
+	}
+	transfer := message.Intents[0]
+
+	return payload.Recipient == constants.NearIntentsContractID &&
+		(payload.CallbackURL == nil || *payload.CallbackURL == "") &&
+		len(nonce) == constants.NearNEP413NonceByteLength &&
+		message.SignerID == accountID &&
+		transfer.Intent == "transfer" &&
+		transfer.ReceiverID == depositAddress &&
+		len(transfer.Tokens) == 1 &&
+		transfer.Tokens[assetID] == amount.String()
+}
+
+func pollOneClickFinalStatus(ctx context.Context, depositAddress string) (string, error) {
+	maxAttempts := constants.OneClickStatusTimeoutMS/constants.OneClickStatusPollIntervalMS + 1
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		statusResp, err := api.GetOneClickStatus(ctx, depositAddress)
+		if err == nil && slices.Contains(constants.OneClickFinalStatuses, statusResp.Status) {
+			return statusResp.Status, nil
+		}
+		if attempt < maxAttempts-1 {
+			if err := wait(ctx, constants.OneClickStatusPollIntervalMS*time.Millisecond); err != nil {
+				return "", err
+			}
+		}
+	}
+	return "", nil
 }
 
 type nearBatchBalanceOfArgs struct {
@@ -279,10 +352,10 @@ type claimNearIntentsRefundParams struct {
 }
 
 // startNearIntentsRefundClaim claims a refund out of the user's NEAR Intents account to a destination wallet on its origin chain.
-// Signs a NEP-413 withdrawal intent with the shielded-derived key (no wallet popup, no user gas), then
-// waits for the POA bridge to settle and release the real tokens. The returned wait resolves only once the withdrawal has
-// finalized, so a balance refetch afterwards reflects the now-zero Intents balance. Fee is deducted from
-// the amount.
+// Signs the NEP-413 transfer intent of a 1Click quote with the shielded-derived key (no wallet popup, no
+// user gas), then waits for 1Click to settle and release the real tokens. The returned wait resolves once the withdrawal has
+// finalized or is still settling when the wait times out, so a balance refetch afterwards reflects the
+// now-zero Intents balance. It fails if 1Click refunds or fails it. Fee is deducted from the amount.
 // The intent is published before returning; the wait is returned so a caller holding a lock can release it first.
 func startNearIntentsRefundClaim(ctx context.Context, params claimNearIntentsRefundParams) (func(context.Context) error, error) {
 	var accountID, keyPairString string
@@ -303,23 +376,66 @@ func startNearIntentsRefundClaim(ctx context.Context, params claimNearIntentsRef
 	if err != nil {
 		return nil, err
 	}
+	secretKey, err := decodeNearSecretKey(keyPairString)
+	if err != nil {
+		return nil, err
+	}
 
-	intentSigner, err := buildIntentSigner(accountID, keyPairString)
+	quoteResp, err := api.GetNearIntentsQuote(ctx, types.NearIntentsQuoteRequest{
+		Dry:               false,
+		SwapType:          "EXACT_INPUT",
+		SlippageTolerance: constants.NearBridgeSlippageBPS,
+		OriginAsset:       params.AssetID,
+		DepositType:       "INTENTS",
+		DestinationAsset:  params.AssetID,
+		Amount:            params.Amount.String(),
+		Recipient:         params.DestinationAddress,
+		RecipientType:     "DESTINATION_CHAIN",
+		RefundTo:          accountID,
+		RefundType:        "INTENTS",
+		Deadline:          nearBridgeDeadline(time.Now().UnixMilli()),
+	})
 	if err != nil {
 		return nil, err
 	}
-	sdk := getSdk()
-	withdrawal := withdrawalParams{
-		AssetID:            params.AssetID,
-		Amount:             params.Amount,
-		DestinationAddress: params.DestinationAddress,
-		FeeInclusive:       true,
+	depositAddress := quoteResp.Quote.DepositAddress
+	if depositAddress == "" {
+		return nil, errNearNoDepositAddress
 	}
-	intentHash, err := sdk.submitWithdrawal(ctx, intentSigner, withdrawal)
+
+	intentResp, err := api.GenerateOneClickIntent(ctx, types.OneClickGenerateIntentRequest{
+		Type:           "swap_transfer",
+		Standard:       "nep413",
+		SignerID:       accountID,
+		DepositAddress: depositAddress,
+	})
 	if err != nil {
 		return nil, err
 	}
+	payload := intentResp.Intent.Payload
+	if !isExpectedRefundIntent(payload, accountID, depositAddress, params.AssetID, params.Amount) {
+		return nil, errOneClickUnexpectedRefundIntent
+	}
+
+	signedData, err := signNearNep413Payload(payload, secretKey)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := api.SubmitOneClickIntent(ctx, types.OneClickSubmitIntentRequest{
+		Type:       "swap_transfer",
+		SignedData: signedData,
+	}); err != nil {
+		return nil, err
+	}
+
 	return func(ctx context.Context) error {
-		return sdk.awaitWithdrawal(ctx, withdrawal, intentHash)
+		status, err := pollOneClickFinalStatus(ctx, depositAddress)
+		if err != nil {
+			return err
+		}
+		if status != "" && status != "SUCCESS" {
+			return errOneClickRefundClaimNotCompleted
+		}
+		return nil
 	}, nil
 }

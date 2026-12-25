@@ -2,6 +2,7 @@ package enclave
 
 import (
 	"context"
+	"slices"
 
 	"github.com/Hinkal-Protocol/hinkal-go/internal/constants"
 	"github.com/Hinkal-Protocol/hinkal-go/internal/types"
@@ -18,6 +19,21 @@ type registerReceiveVaultRequest struct {
 	OutputSignatures []types.ReceiveVaultOutputSignature `json:"outputSignatures"`
 	AccountKey       string                              `json:"accountKey"`
 	CreatorAddress   string                              `json:"creatorAddress,omitempty"`
+}
+
+// henclave stores Nile vaults as "tron"; the chains they're signed for say which.
+func toStoredNetwork(network types.ReceiveVaultNetwork) types.ReceiveVaultNetwork {
+	if network == types.ReceiveVaultNetworkTronNile {
+		return types.ReceiveVaultNetworkTron
+	}
+	return network
+}
+
+func fromStoredRecord(record types.ReceiveVaultRecord) types.ReceiveVaultRecord {
+	if record.Network == types.ReceiveVaultNetworkTron && slices.Contains(record.ChainIDs, constants.ChainIDs.TronNile) {
+		record.Network = types.ReceiveVaultNetworkTronNile
+	}
+	return record
 }
 
 type registerReceiveVaultResponse struct {
@@ -47,7 +63,7 @@ func RegisterReceiveVault(
 		constants.ServerConfig.RegisterReceiveVault,
 		registerReceiveVaultRequest{
 			VaultAddress:     record.VaultAddress,
-			Network:          record.Network,
+			Network:          toStoredNetwork(record.Network),
 			Index:            record.Index,
 			DeploymentMode:   string(constants.Mode),
 			Params:           params,
@@ -76,11 +92,18 @@ func FetchReceiveVaultAccount(
 		DeploymentMode string `json:"deploymentMode"`
 	}{ReceiveVaultAccountProof: proof, DeploymentMode: string(constants.Mode)}
 
-	return enclavePostSealedSigned[ReceiveVaultAccountResponse](
+	account, err := enclavePostSealedSigned[ReceiveVaultAccountResponse](
 		ctx,
 		constants.ServerConfig.ReceiveVaultAccount,
 		request,
 	)
+	if err != nil {
+		return ReceiveVaultAccountResponse{}, err
+	}
+	for i, record := range account.Records {
+		account.Records[i] = fromStoredRecord(record)
+	}
+	return account, nil
 }
 
 func FetchReceiveVaultNextIndex(
@@ -91,7 +114,7 @@ func FetchReceiveVaultNextIndex(
 	request := struct {
 		types.ReceiveVaultAccountProof
 		Network types.ReceiveVaultNetwork `json:"network"`
-	}{ReceiveVaultAccountProof: proof, Network: network}
+	}{ReceiveVaultAccountProof: proof, Network: toStoredNetwork(network)}
 
 	resp, err := enclavePostSealedSigned[struct {
 		Index int `json:"index"`

@@ -16,7 +16,10 @@ import (
 	"github.com/Hinkal-Protocol/hinkal-go/internal/types"
 )
 
-var errTransferNoToken = errors.New("transactions: transfer action: no token found")
+var (
+	errTransferNoToken  = errors.New("transactions: transfer action: no token found")
+	errTransferOneToken = errors.New("transactions: transfer action: only one token is supported")
+)
 
 func resolveTransferFeeStructure(
 	ctx context.Context,
@@ -86,6 +89,9 @@ func HinkalTransfer(
 	}
 	if len(erc20Tokens) == 0 {
 		return "", errTransferNoToken
+	}
+	if len(erc20Tokens) > 1 {
+		return "", errTransferOneToken
 	}
 	if !pretransaction.IsValidPrivateAddress(recipientAddress) {
 		return "", errorhandling.ErrRecipientFormatIncorrect

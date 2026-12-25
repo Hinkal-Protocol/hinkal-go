@@ -36,6 +36,58 @@ type NearIntentsToken struct {
 	ContractAddress string `json:"contractAddress,omitempty"`
 }
 
+type NearNep413Payload struct {
+	Message     string  `json:"message"`
+	Nonce       string  `json:"nonce"`
+	Recipient   string  `json:"recipient"`
+	CallbackURL *string `json:"callbackUrl,omitempty"`
+}
+
+type NearIntentsTransferIntent struct {
+	Intent     string            `json:"intent"`
+	ReceiverID string            `json:"receiver_id"`
+	Tokens     map[string]string `json:"tokens"`
+}
+
+type NearIntentsTransferMessage struct {
+	SignerID string                      `json:"signer_id"`
+	Intents  []NearIntentsTransferIntent `json:"intents"`
+}
+
+type OneClickStatusResponse struct {
+	Status string `json:"status"`
+}
+
+type OneClickGenerateIntentRequest struct {
+	Type           string `json:"type"`
+	Standard       string `json:"standard"`
+	SignerID       string `json:"signerId"`
+	DepositAddress string `json:"depositAddress"`
+}
+
+type OneClickGenerateIntentResponse struct {
+	Intent struct {
+		Standard string            `json:"standard"`
+		Payload  NearNep413Payload `json:"payload"`
+	} `json:"intent"`
+}
+
+type OneClickSignedData struct {
+	Standard  string            `json:"standard"`
+	Payload   NearNep413Payload `json:"payload"`
+	PublicKey string            `json:"public_key"`
+	Signature string            `json:"signature"`
+}
+
+type OneClickSubmitIntentRequest struct {
+	Type       string             `json:"type"`
+	SignedData OneClickSignedData `json:"signedData"`
+}
+
+type OneClickSubmitIntentResponse struct {
+	IntentHash string `json:"intentHash"`
+}
+
 type NearBridgeParams struct {
 	OriginAsset        string `json:"originAsset"`
 	DestinationChainID int    `json:"destinationChainId"`

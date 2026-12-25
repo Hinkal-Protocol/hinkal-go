@@ -12,6 +12,9 @@ var ServerConfig = struct {
 	CallOkxAPI                    string
 	CallNearIntentsQuote          string
 	CallNearIntentsTokens         string
+	CallOneClickGenerateIntent    string
+	CallOneClickSubmitIntent      string
+	CallOneClickStatus            func(depositAddress string) string
 	Monitor                       string
 	MonitorBatch                  string
 	CheckRisk                     func(address string) string
@@ -36,6 +39,9 @@ var ServerConfig = struct {
 	CallOkxAPI:                    "/OkxSwapData",
 	CallNearIntentsQuote:          "/near-intents/quote",
 	CallNearIntentsTokens:         "/near-intents/tokens",
+	CallOneClickGenerateIntent:    "/one-click/generate-intent",
+	CallOneClickSubmitIntent:      "/one-click/submit-intent",
+	CallOneClickStatus:            func(depositAddress string) string { return "/one-click/status/" + depositAddress },
 	Monitor:                       "/monitor",
 	MonitorBatch:                  "/monitor/batch",
 	CheckRisk:                     func(address string) string { return "/check-risk/" + address },

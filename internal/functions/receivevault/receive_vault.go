@@ -65,6 +65,9 @@ func ReceiveVaultNetworkOf(chainID int) types.ReceiveVaultNetwork {
 	if constants.IsSolanaLike(chainID) {
 		return types.ReceiveVaultNetworkSolana
 	}
+	if chainID == constants.ChainIDs.TronNile {
+		return types.ReceiveVaultNetworkTronNile
+	}
 	if constants.IsTronLike(chainID) {
 		return types.ReceiveVaultNetworkTron
 	}

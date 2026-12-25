@@ -24,9 +24,11 @@ type ReceiveVaultParamsJSON struct {
 type ReceiveVaultNetwork string
 
 const (
-	ReceiveVaultNetworkEvm    ReceiveVaultNetwork = "evm"
-	ReceiveVaultNetworkTron   ReceiveVaultNetwork = "tron"
-	ReceiveVaultNetworkSolana ReceiveVaultNetwork = "solana"
+	ReceiveVaultNetworkEvm  ReceiveVaultNetwork = "evm"
+	ReceiveVaultNetworkTron ReceiveVaultNetwork = "tron"
+	// Tron mainnet and Nile have different factories, so each is its own network.
+	ReceiveVaultNetworkTronNile ReceiveVaultNetwork = "tron-nile"
+	ReceiveVaultNetworkSolana   ReceiveVaultNetwork = "solana"
 )
 
 // ReceiveVaultRecord holds the terms an address was built with, plus its expiry: not on chain, only
@@ -39,6 +41,7 @@ type ReceiveVaultRecord struct {
 	Expiry       string              `json:"expiry"`
 	Version      string              `json:"version"`
 	VaultAddress string              `json:"vaultAddress"`
+	ChainIDs     []int               `json:"chainIds,omitempty"`
 }
 
 type ReceiveVaultOutputSignature struct {
